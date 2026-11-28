@@ -77,6 +77,7 @@ final class FlightReconciliationService
             'events_created' => 0,
             'flights_missing' => 0,
             'flights_withdrawn' => 0,
+            'duplicates_skipped' => 0,
         ];
 
         try {
@@ -93,7 +94,9 @@ final class FlightReconciliationService
                 }
                 $normalized = $this->normalizeRecord($record, $provider, $observedAt);
                 if (isset($seenKeys[$normalized['source_key']])) {
-                    throw new InvalidArgumentException('Clave de origen duplicada en el lote: ' . $normalized['source_key']);
+                    // No tumbar toda la captura Aena por un codeshare/duplicado residual.
+                    $counts['duplicates_skipped'] = (int)($counts['duplicates_skipped'] ?? 0) + 1;
+                    continue;
                 }
                 $seenKeys[$normalized['source_key']] = true;
                 $this->reconcileRecord($runId, $provider, $normalized, $counts);
