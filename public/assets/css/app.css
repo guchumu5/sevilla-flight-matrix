@@ -101,6 +101,16 @@ body {
 .mobile-command.has-alert { border-color:rgba(255,95,109,.7); background:linear-gradient(145deg,rgba(84,24,37,.9),#172337); }.mobile-command.has-alert > span:first-child { background:rgba(255,95,109,.17); color:#ffadb4; }
 .panel { background: rgba(13, 27, 45, .94); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 45px rgba(0,0,0,.16); }
 .toolbar { padding: 1rem; }
+.flight-search-hits { position:absolute; z-index:30; left:0; right:0; top:calc(100% + .28rem); max-height:16rem; overflow:auto; padding:.35rem; border:1px solid var(--border); border-radius:12px; background:rgba(8,18,30,.98); box-shadow:0 16px 36px rgba(0,0,0,.35); }
+.flight-search-hits[hidden] { display:none!important; }
+.col-7.col-md-3 { position:relative; }
+.flight-search-hit { display:grid; grid-template-columns:1fr auto; gap:.15rem .55rem; width:100%; padding:.55rem .65rem; border:0; border-radius:9px; background:transparent; color:var(--text); text-align:left; }
+.flight-search-hit:hover,.flight-search-hit:focus { background:rgba(47,211,138,.12); outline:none; }
+.flight-search-hit strong,.flight-search-hit span { display:block; }
+.flight-search-hit span { color:var(--muted); font-size:.68rem; }
+.flight-search-hit em { font-style:normal; color:#9fd7ff; font-size:.68rem; font-weight:700; }
+.flight-search-hit.is-finished em { color:#b7c2d1; }
+.flight-search-empty { padding:.55rem .65rem; color:var(--muted); font-size:.75rem; }
 .form-label { color: var(--muted); font-size: .82rem; margin-bottom: .3rem; }
 .form-control,.form-select { min-height: 44px; background-color:#091625; border-color:var(--border); color:var(--text); }
 .form-control:focus,.form-select:focus { background:#0b1a2b; border-color:var(--green); color:var(--text); box-shadow:0 0 0 .2rem rgba(47,211,138,.13); }

@@ -76,14 +76,14 @@ jobs:
         if: steps.cadence.outputs.run == 'true'
         shell: bash
         run: |
-          for attempt in 1 2; do
+          for attempt in 1 2 3 4; do
             if node scripts/aena-collector.mjs; then
               exit 0
             fi
-            if [ "$attempt" -eq 2 ]; then
-              echo "::error::Aena JSON no respondió correctamente tras dos intentos."
+            if [ "$attempt" -eq 4 ]; then
+              echo "::error::Aena JSON no respondió correctamente tras cuatro intentos."
               exit 1
             fi
-            echo "::warning::Infovuelos JSON no estuvo listo; se repetirá en 15 segundos."
-            sleep 15
+            echo "::warning::Infovuelos/receptor ocupado; nuevo intento en 20 segundos."
+            sleep 20
           done

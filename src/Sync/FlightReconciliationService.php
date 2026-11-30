@@ -67,7 +67,9 @@ final class FlightReconciliationService
         }
 
         $runId = $this->startRun($provider, $mode, $windowFrom, $windowTo, $observedAt, count($records), $context);
-        $lockName = 'sevilla_matrix_sync_global';
+        // Candado por proveedor: Aena y AeroAPI no se bloquean mutuamente.
+        // El global corto solo evita solapes destructivos entre full_window Aena.
+        $lockName = 'sevilla_matrix_sync_' . preg_replace('/[^a-z0-9_]/', '', $provider);
         $lockHeld = false;
         $counts = [
             'records_received' => count($records),
@@ -81,9 +83,10 @@ final class FlightReconciliationService
         ];
 
         try {
-            $lockHeld = $this->acquireLock($lockName);
+            $lockWait = $provider === 'aena' ? 45 : 8;
+            $lockHeld = $this->acquireLock($lockName, $lockWait);
             if (!$lockHeld) {
-                throw new RuntimeException('Ya hay una sincronización de este proveedor en curso.');
+                throw new RuntimeException('SYNC_BUSY: Ya hay una sincronización de ' . $provider . ' en curso.');
             }
 
             $this->pdo->beginTransaction();
@@ -707,10 +710,11 @@ final class FlightReconciliationService
         $stmt->execute($counts + ['status' => $status, 'error' => $error, 'id' => $runId]);
     }
 
-    private function acquireLock(string $name): bool
+    private function acquireLock(string $name, int $timeoutSeconds = 5): bool
     {
-        $stmt = $this->pdo->prepare('SELECT GET_LOCK(?, 5)');
-        $stmt->execute([$name]);
+        $timeoutSeconds = max(0, min(90, $timeoutSeconds));
+        $stmt = $this->pdo->prepare('SELECT GET_LOCK(?, ?)');
+        $stmt->execute([$name, $timeoutSeconds]);
         return (int)$stmt->fetchColumn() === 1;
     }
 

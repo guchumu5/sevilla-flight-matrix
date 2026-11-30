@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 /**
- * Programación Aena Infovuelos (~14 días). Sin esto la matriz se queda
- * cortada en el horizonte dosDias (~viernes si hoy es miércoles).
+ * Historial Aena Infovuelos (dosDias=no): ~12–14 días hacia atrás + cerca.
+ * Complementa el directo (poll-aena) y permite consultar vuelos ya finalizados.
  */
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);

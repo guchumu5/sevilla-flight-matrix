@@ -121,5 +121,11 @@ try {
         throw $error;
     }
 } catch (Throwable $error) {
-    Response::json(['error' => $error->getMessage()], 500);
+    $message = $error->getMessage();
+    $busy = str_contains($message, 'SYNC_BUSY')
+        || str_contains($message, 'Ya hay una sincronización');
+    Response::json([
+        'error' => $message,
+        'retryable' => $busy,
+    ], $busy ? 503 : 500);
 }

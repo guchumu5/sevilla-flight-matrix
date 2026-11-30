@@ -132,7 +132,7 @@ try {
         'normal_due' => $forced || $ageMinutes === null || $ageMinutes >= $dueMinutes,
         'forced' => $forced,
         'recommended_interval_minutes' => $dueMinutes <= 5 ? 5 : 15,
-        'policy' => 'Cinta Aena: reconfirmación cada 5 min en ventana operativa (−2 h…+3 h), aunque ya haya cinta. Vigilados y críticas también a 5 min. Fuera de ventana, 12–15 min.',
+        'policy' => 'Directo (cinta): cada 5 min en ventana operativa (−2 h…+3 h) o vigilados; fuera, 12–15 min. Historial Infovuelos (vuelos finalizados ~14 días atrás): 1 vez al día basta. No lanzar el historial cada 5 min.',
     ]);
 } catch (Throwable $error) {
     Response::json(['error' => $error->getMessage()], 500);

@@ -36,7 +36,7 @@ final class AenaInfovuelosClient
     /**
      * @param 'near'|'schedule' $horizon
      *   near = dosDias=si (~hoy+2, cinta en directo)
-     *   schedule = sin dosDias (~14 días de programación Infovuelos)
+     *   schedule = dosDias=no (~12–14 días de historial + cerca; no es programación futura)
      * @return list<array<string,mixed>>
      */
     public function fetchArrivals(string $airport = 'SVQ', string $horizon = 'near'): array

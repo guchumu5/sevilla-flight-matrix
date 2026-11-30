@@ -108,7 +108,8 @@ $focusCsrf = $focusAdmin ? Auth::csrf() : '';
       </div>
       <div class="col-7 col-md-3">
         <label class="form-label" for="searchInput">Buscar</label>
-        <input class="form-control" id="searchInput" placeholder="Origen o vuelo" autocomplete="off">
+        <input class="form-control" id="searchInput" placeholder="Vuelo, origen o día pasado" autocomplete="off">
+        <div id="flightSearchHits" class="flight-search-hits d-none" hidden></div>
       </div>
       <div class="col-6 col-md-1">
         <div class="form-check form-switch filter-switch">

@@ -65,6 +65,56 @@ final class FlightRepository
         return $rows;
     }
 
+    /**
+     * Busca vuelos por código, origen o IATA en cualquier fecha (incluye finalizados).
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function searchFlights(string $query, int $limit = 25): array
+    {
+        $query = trim($query);
+        if (mb_strlen($query) < 2) {
+            return [];
+        }
+        $limit = max(1, min(50, $limit));
+        $normalized = strtoupper(preg_replace('/\s+/', '', $query) ?? '');
+        $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
+        $codeLike = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $normalized) . '%';
+        $stmt = $this->pdo->prepare(
+            "SELECT f.id, f.flight_date, f.physical_flight, f.origin_iata, f.origin_name,
+                    f.scheduled_arrival, f.status, f.hall, f.belt, f.baggage_state,
+                    f.actual_arrival, f.eta, f.is_canary
+             FROM flights f
+             WHERE f.physical_flight LIKE :code
+                OR REPLACE(UPPER(f.physical_flight), ' ', '') LIKE :code_compact
+                OR f.origin_iata LIKE :code
+                OR f.origin_name LIKE :name
+                OR EXISTS (
+                    SELECT 1 FROM flight_codes cs
+                    WHERE cs.flight_id = f.id
+                      AND (cs.flight_code LIKE :code OR REPLACE(UPPER(cs.flight_code), ' ', '') LIKE :code_compact)
+                )
+             ORDER BY f.scheduled_arrival DESC
+             LIMIT {$limit}"
+        );
+        $stmt->execute([
+            'code' => $codeLike,
+            'code_compact' => $codeLike,
+            'name' => $like,
+        ]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        foreach ($rows as &$row) {
+            $row['id'] = (int)$row['id'];
+            $row['is_canary'] = (int)($row['is_canary'] ?? 0);
+            $row['finished'] = preg_match(
+                '/final|cancel|aterriz|landed|bor|entrega|completed/i',
+                (string)(($row['status'] ?? '') . ' ' . ($row['baggage_state'] ?? ''))
+            ) === 1 || !empty($row['actual_arrival']);
+        }
+        unset($row);
+        return $rows;
+    }
+
     public static function forgetSnapshotCaches(): void
     {
         foreach (['board-*.json', 'canary-week-*.json', 'canary-week-v2-*.json', 'canary-week-v3-*.json'] as $pattern) {

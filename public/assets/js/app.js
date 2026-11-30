@@ -31,7 +31,8 @@
   const deepLink = new URLSearchParams(window.location.search);
   const els = {
     date: document.querySelector('#flightDate'), hall: document.querySelector('#hallFilter'),
-    search: document.querySelector('#searchInput'), canary: document.querySelector('#canaryOnly'),
+    search: document.querySelector('#searchInput'), searchHits: document.querySelector('#flightSearchHits'),
+    canary: document.querySelector('#canaryOnly'),
     secondary: document.querySelector('#secondaryOnly'), refresh: document.querySelector('#refreshButton'),
     syncNow: document.querySelector('#syncNowButton'), syncNowStatus: document.querySelector('#syncNowStatus'),
     mobileSyncNow: document.querySelector('#mobileSyncNow'),
@@ -4434,7 +4435,88 @@
   [els.hall,els.canary,els.secondary].forEach(el => el.addEventListener('change', () => {
     render();
   }));
-  els.search.addEventListener('input', render);
+  let searchTimer = 0;
+  const hideSearchHits = () => {
+    if (!els.searchHits) return;
+    els.searchHits.hidden = true;
+    els.searchHits.classList.add('d-none');
+    els.searchHits.innerHTML = '';
+  };
+  const openSearchHit = (id, date) => {
+    hideSearchHits();
+    if (date && date !== els.date.value) {
+      state.pendingFlightId = Number(id);
+      state.pendingFlightDate = date;
+      setBoardDate(date);
+      return;
+    }
+    openDetail(id);
+  };
+  const renderSearchHits = (query, flights) => {
+    if (!els.searchHits) return;
+    const currentDate = els.date.value;
+    const others = (flights || []).filter(f => String(f.flight_date) !== currentDate);
+    if (!query || query.length < 2) {
+      hideSearchHits();
+      return;
+    }
+    if (!others.length) {
+      els.searchHits.hidden = false;
+      els.searchHits.classList.remove('d-none');
+      els.searchHits.innerHTML = `<div class="flight-search-empty">Sin vuelos en otros días para «${esc(query)}». Usa las flechas de fecha para días ya cargados.</div>`;
+      return;
+    }
+    els.searchHits.hidden = false;
+    els.searchHits.classList.remove('d-none');
+    els.searchHits.innerHTML = others.slice(0, 12).map(f => {
+      const when = dayName(f.flight_date, {weekday:'short', day:'numeric', month:'short'});
+      const clock = time(f.actual_arrival || f.eta || f.scheduled_arrival);
+      const finished = Boolean(f.finished);
+      return `<button type="button" class="flight-search-hit ${finished ? 'is-finished' : ''}" data-search-flight="${Number(f.id)}" data-search-date="${esc(f.flight_date)}">
+        <span><strong>${esc(f.physical_flight)} · ${esc(f.origin_name || f.origin_iata)}</strong><span>${esc(when)} · ${esc(clock)}${f.belt ? ` · cinta ${esc(f.belt)}` : ''}</span></span>
+        <em>${finished ? 'Finalizado' : 'Otro día'}</em>
+      </button>`;
+    }).join('');
+  };
+  const searchOtherDays = async () => {
+    const query = els.search.value.trim();
+    if (query.length < 2) {
+      hideSearchHits();
+      return;
+    }
+    try {
+      const response = await fetch(`api/flight-search.php?q=${encodeURIComponent(query)}&limit=25`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || 'Búsqueda no disponible');
+      if (els.search.value.trim() !== query) return;
+      renderSearchHits(query, payload.flights || []);
+    } catch {
+      if (els.search.value.trim() === query) hideSearchHits();
+    }
+  };
+  els.search.addEventListener('input', () => {
+    render();
+    clearTimeout(searchTimer);
+    const query = els.search.value.trim();
+    if (query.length < 2) {
+      hideSearchHits();
+      return;
+    }
+    searchTimer = window.setTimeout(searchOtherDays, 280);
+  });
+  els.searchHits?.addEventListener('click', event => {
+    const button = event.target.closest('[data-search-flight]');
+    if (!button) return;
+    openSearchHit(button.dataset.searchFlight, button.dataset.searchDate);
+  });
+  document.addEventListener('click', event => {
+    if (!els.searchHits || els.searchHits.hidden) return;
+    if (event.target.closest('#searchInput') || event.target.closest('#flightSearchHits')) return;
+    hideSearchHits();
+  });
   els.date.addEventListener('change', () => setBoardDate(els.date.value));
   if (els.refresh) els.refresh.addEventListener('click', () => loadBoard(true));
   async function forceBoardSync() {
