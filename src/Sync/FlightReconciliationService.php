@@ -707,7 +707,20 @@ final class FlightReconciliationService
              flights_missing=:flights_missing,flights_withdrawn=:flights_withdrawn,error_message=:error
              WHERE id=:id'
         );
-        $stmt->execute($counts + ['status' => $status, 'error' => $error, 'id' => $runId]);
+        // Solo binds del UPDATE: claves extra (p. ej. duplicates_skipped) provocan HY093
+        // con PDO::ATTR_EMULATE_PREPARES=false.
+        $stmt->execute([
+            'status' => $status,
+            'records_received' => (int)($counts['records_received'] ?? 0),
+            'flights_created' => (int)($counts['flights_created'] ?? 0),
+            'flights_updated' => (int)($counts['flights_updated'] ?? 0),
+            'observations_created' => (int)($counts['observations_created'] ?? 0),
+            'events_created' => (int)($counts['events_created'] ?? 0),
+            'flights_missing' => (int)($counts['flights_missing'] ?? 0),
+            'flights_withdrawn' => (int)($counts['flights_withdrawn'] ?? 0),
+            'error' => $error,
+            'id' => $runId,
+        ]);
     }
 
     private function acquireLock(string $name, int $timeoutSeconds = 5): bool

@@ -85,22 +85,26 @@ final class FlightRepository
                     f.scheduled_arrival, f.status, f.hall, f.belt, f.baggage_state,
                     f.actual_arrival, f.eta, f.is_canary
              FROM flights f
-             WHERE f.physical_flight LIKE :code
-                OR REPLACE(UPPER(f.physical_flight), ' ', '') LIKE :code_compact
-                OR f.origin_iata LIKE :code
+             WHERE f.physical_flight LIKE :code_flight
+                OR REPLACE(UPPER(f.physical_flight), ' ', '') LIKE :code_compact_flight
+                OR f.origin_iata LIKE :code_iata
                 OR f.origin_name LIKE :name
                 OR EXISTS (
                     SELECT 1 FROM flight_codes cs
                     WHERE cs.flight_id = f.id
-                      AND (cs.flight_code LIKE :code OR REPLACE(UPPER(cs.flight_code), ' ', '') LIKE :code_compact)
+                      AND (cs.flight_code LIKE :code_alias
+                           OR REPLACE(UPPER(cs.flight_code), ' ', '') LIKE :code_compact_alias)
                 )
              ORDER BY f.scheduled_arrival DESC
              LIMIT {$limit}"
         );
         $stmt->execute([
-            'code' => $codeLike,
-            'code_compact' => $codeLike,
+            'code_flight' => $codeLike,
+            'code_compact_flight' => $codeLike,
+            'code_iata' => $codeLike,
             'name' => $like,
+            'code_alias' => $codeLike,
+            'code_compact_alias' => $codeLike,
         ]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         foreach ($rows as &$row) {
