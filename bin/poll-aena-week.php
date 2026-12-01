@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 /**
- * Historial Aena Infovuelos (dosDias=no): ~12–14 días hacia atrás + cerca.
- * Complementa el directo (poll-aena) y permite consultar vuelos ya finalizados.
+ * Programación futura Infovuelos (sin dosDias, ~14 días) + historial (dosDias=no).
+ * Sin esto el tablero se corta tras el horizonte del directo (~hoy+2).
  */
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);

@@ -34,9 +34,10 @@ final class AenaInfovuelosClient
     ];
 
     /**
-     * @param 'near'|'schedule' $horizon
-     *   near = dosDias=si (~hoy+2, cinta en directo)
-     *   schedule = dosDias=no (~12–14 días de historial + cerca; no es programación futura)
+     * @param 'near'|'schedule'|'history' $horizon
+     *   near     = dosDias=si (~hoy+2/3, cinta en directo)
+     *   schedule = sin dosDias (~14 días de programación FUTURA)
+     *   history  = dosDias=no (~12–14 días HACIA ATRÁS, vuelos finalizados)
      * @return list<array<string,mixed>>
      */
     public function fetchArrivals(string $airport = 'SVQ', string $horizon = 'near'): array
@@ -45,12 +46,20 @@ final class AenaInfovuelosClient
         if (!preg_match('/^[A-Z]{3}$/', $airport)) {
             throw new RuntimeException('Aeropuerto Aena no válido.');
         }
-        $horizon = $horizon === 'schedule' ? 'schedule' : 'near';
+        $horizon = match ($horizon) {
+            'schedule', 'history' => $horizon,
+            default => 'near',
+        };
         $url = self::ENDPOINT
             . '?pagename=AENA_ConsultarVuelos'
             . '&airport=' . rawurlencode($airport)
-            . '&flightType=L'
-            . ($horizon === 'near' ? '&dosDias=si' : '&dosDias=no');
+            . '&flightType=L';
+        if ($horizon === 'near') {
+            $url .= '&dosDias=si';
+        } elseif ($horizon === 'history') {
+            $url .= '&dosDias=no';
+        }
+        // schedule: sin dosDias → programación futura (~14 días)
         $curl = curl_init($url);
         curl_setopt_array($curl, [
             CURLOPT_RETURNTRANSFER => true,

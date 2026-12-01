@@ -132,7 +132,7 @@ try {
         'normal_due' => $forced || $ageMinutes === null || $ageMinutes >= $dueMinutes,
         'forced' => $forced,
         'recommended_interval_minutes' => $dueMinutes <= 5 ? 5 : 15,
-        'policy' => 'Directo (cinta): cada 5 min en ventana operativa (−2 h…+3 h) o vigilados; fuera, 12–15 min. Historial Infovuelos (vuelos finalizados ~14 días atrás): 1 vez al día basta. No lanzar el historial cada 5 min.',
+        'policy' => 'Directo (cinta, dosDias=si): cada 5 min en ventana operativa (−2 h…+3 h) o vigilados; fuera, 12–15 min. Programación futura (sin dosDias, ~14 días) + historial: 1 vez al día. No lanzar la programación cada 5 min.',
     ]);
 } catch (Throwable $error) {
     Response::json(['error' => $error->getMessage()], 500);

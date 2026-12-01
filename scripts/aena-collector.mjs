@@ -5,25 +5,24 @@ import {
 } from './aena-status.mjs';
 import { choosePhysicalCode } from './aena-flight-identity.mjs';
 
-// live/near: dosDias=si (~hoy+2, cinta).
-// week/schedule: dosDias=no — Infovuelos entrega ~12–14 días HACIA ATRÁS (historial)
-// más hoy/mañana; ya no una programación futura larga.
+// live/near: dosDias=si (~hoy+2/3, cinta).
+// week/schedule: SIN dosDias = programación FUTURA ~14 días.
+// history: dosDias=no = ~12–14 días HACIA ATRÁS (finalizados).
 const MODE = process.env.AENA_MODE === 'week' ? 'week' : 'live';
-const AENA_JSON_URL = MODE === 'week'
-  ? 'https://www.aena.es/sites/Satellite?pagename=AENA_ConsultarVuelos&airport=SVQ&flightType=L&dosDias=no'
-  : 'https://www.aena.es/sites/Satellite?pagename=AENA_ConsultarVuelos&airport=SVQ&flightType=L&dosDias=si';
+const AENA_NEAR_URL = 'https://www.aena.es/sites/Satellite?pagename=AENA_ConsultarVuelos&airport=SVQ&flightType=L&dosDias=si';
+const AENA_SCHEDULE_URL = 'https://www.aena.es/sites/Satellite?pagename=AENA_ConsultarVuelos&airport=SVQ&flightType=L';
+const AENA_HISTORY_URL = 'https://www.aena.es/sites/Satellite?pagename=AENA_ConsultarVuelos&airport=SVQ&flightType=L&dosDias=no';
 const canonicalAppUrl = value => String(value || '').replace(/^https:\/\/ojito\.top\//i, 'https://www.ojito.top/');
 const INGEST_URL = canonicalAppUrl(process.env.MATRIX_INGEST_URL || 'https://www.ojito.top/public/api/aena-board.php');
 const INGEST_TOKEN = process.env.MATRIX_INGEST_TOKEN || '';
 const TIME_ZONE = 'Europe/Madrid';
-const LIVE_DAYS = 2;
+const LIVE_DAYS = 3;
+const SCHEDULE_DAYS = 14;
 const HISTORY_LOOKBACK_DAYS = 16;
 
 if (INGEST_TOKEN.length < 24) {
   throw new Error('Falta MATRIX_INGEST_TOKEN o tiene menos de 24 caracteres.');
 }
-
-const pad = value => String(value).padStart(2, '0');
 
 function madridParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -96,21 +95,23 @@ function preferPhysical(codes) {
   return icao || chosen;
 }
 
-async function fetchInfovuelosJson() {
-  const response = await fetch(AENA_JSON_URL, {
+async function fetchInfovuelosJson(url, label) {
+  console.error(`[aena] fetch ${label}: ${url}`);
+  const response = await fetch(url, {
     headers: {
       Accept: 'application/json,text/plain,*/*',
       Referer: 'https://www.aena.es/es/infovuelos.html',
-      'User-Agent': 'SevillaFlightMatrix-AenaCollectorJson/2.0',
+      'User-Agent': 'SevillaFlightMatrix-AenaCollectorJson/2.1',
     },
   });
   if (!response.ok) {
-    throw new Error(`Infovuelos JSON HTTP ${response.status}`);
+    throw new Error(`Infovuelos JSON (${label}) HTTP ${response.status}`);
   }
   const rows = await response.json();
   if (!Array.isArray(rows)) {
-    throw new Error('Infovuelos JSON devolvió un formato inesperado.');
+    throw new Error(`Infovuelos JSON (${label}) devolvió un formato inesperado.`);
   }
+  console.error(`[aena] ${label}: ${rows.length} filas`);
   return rows;
 }
 
@@ -226,6 +227,7 @@ function groupPhysicalFlights(rows, windowFrom, { keepPast = false } = {}) {
 
 async function postCapture(payload) {
   const bodyJson = JSON.stringify(payload);
+  console.error(`[aena] POST ${payload.flights.length} vuelos (${bodyJson.length} bytes) → ${INGEST_URL}`);
   let lastError = null;
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     const response = await fetch(INGEST_URL, {
@@ -235,7 +237,7 @@ async function postCapture(payload) {
         'X-Matrix-Token': INGEST_TOKEN,
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        'User-Agent': 'SevillaFlightMatrix-AenaCollectorJson/2.0',
+        'User-Agent': 'SevillaFlightMatrix-AenaCollectorJson/2.1',
       },
       body: bodyJson,
     });
@@ -248,39 +250,59 @@ async function postCapture(payload) {
     const retryable = response.status === 503 || body.retryable === true
       || /SYNC_BUSY|sincronización/i.test(String(body.error || ''));
     lastError = new Error(`El receptor respondió ${response.status}: ${body.error || body.raw || 'error desconocido'}`);
+    console.error(`[aena] ingest intento ${attempt}: ${lastError.message}`);
     if (!retryable || attempt === 4) break;
     await new Promise(resolve => setTimeout(resolve, 8000 * attempt));
   }
   throw lastError;
 }
 
-const rows = await fetchInfovuelosJson();
 const now = localNow();
 const nowDate = new Date();
 const fromDate = new Date(nowDate.getTime() - 2 * 60 * 60 * 1000);
 const fromParts = madridParts(fromDate);
 const liveWindowFrom = `${fromParts.year}-${fromParts.month}-${fromParts.day} ${fromParts.hour}:${fromParts.minute}:00`;
-const isHistory = MODE === 'week';
-const mapped = groupPhysicalFlights(rows, liveWindowFrom, { keepPast: isHistory });
 
 let flights;
 let windowFrom;
 let windowTo;
 let days;
-if (isHistory) {
-  // Historial Infovuelos: conservar todos los días del JSON (pasados + cerca).
+let rawRows = 0;
+let scheduleRows = 0;
+let historyRows = 0;
+let horizon = 'near';
+let label = 'infovuelos-json-near';
+
+if (MODE === 'week') {
+  horizon = 'schedule+history';
+  label = 'infovuelos-json-schedule';
+  const schedule = await fetchInfovuelosJson(AENA_SCHEDULE_URL, 'schedule');
+  scheduleRows = schedule.length;
+  let history = [];
+  try {
+    history = await fetchInfovuelosJson(AENA_HISTORY_URL, 'history');
+    historyRows = history.length;
+  } catch (error) {
+    console.error(`[aena] historial omitido: ${error.message}`);
+  }
+  rawRows = scheduleRows + historyRows;
+  const mapped = groupPhysicalFlights([...schedule, ...history], liveWindowFrom, { keepPast: true });
   const earliestAllowed = localDay(-(HISTORY_LOOKBACK_DAYS - 1));
-  const latestAllowed = localDay(LIVE_DAYS - 1);
+  const latestAllowed = localDay(SCHEDULE_DAYS - 1);
   flights = mapped.filter(flight => (
     flight.flight_date >= earliestAllowed && flight.flight_date <= latestAllowed
   ));
   if (!flights.length) {
-    throw new Error('La captura Aena JSON no produjo vuelos físicos en el historial Infovuelos.');
+    throw new Error('La captura Aena JSON no produjo vuelos físicos de programación/historial.');
   }
   days = [...new Set(flights.map(flight => flight.flight_date))].sort();
   windowFrom = `${days[0]} 00:00:00`;
   windowTo = `${days[days.length - 1]} 23:59:59`;
 } else {
+  const rows = await fetchInfovuelosJson(AENA_NEAR_URL, 'near');
+  rawRows = rows.length;
+  scheduleRows = rawRows;
+  const mapped = groupPhysicalFlights(rows, liveWindowFrom, { keepPast: false });
   days = Array.from({ length: LIVE_DAYS }, (_, index) => localDay(index));
   const requestedDays = new Set(days);
   flights = mapped.filter(flight => requestedDays.has(flight.flight_date));
@@ -299,18 +321,20 @@ const response = await postCapture({
   observed_at: now,
   window_from: windowFrom,
   window_to: windowTo,
-  aena_updated_label: isHistory ? 'infovuelos-json-history' : 'infovuelos-json-near',
+  aena_updated_label: label,
   flights,
 });
 console.log(JSON.stringify({
   ok: true,
   mode: MODE,
   transport: 'infovuelos_json',
-  horizon: isHistory ? 'history' : 'near',
+  horizon,
   days,
   window_from: windowFrom,
   window_to: windowTo,
-  raw_rows: rows.length,
+  raw_rows: rawRows,
+  schedule_rows: scheduleRows,
+  history_rows: historyRows,
   physical_flights: flights.length,
   response,
 }, null, 2));

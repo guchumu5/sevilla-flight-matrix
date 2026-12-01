@@ -55,9 +55,9 @@ try {
     if (!is_array($records) || !array_is_list($records)) {
         Response::json(['error' => 'El cuerpo debe contener una lista flights.'], 422);
     }
-    // Programación Infovuelos (~14 días) supera con facilidad 1200 vuelos físicos en SVQ.
-    if ($records === [] || count($records) > 3000) {
-        Response::json(['error' => 'La captura Aena debe contener entre 1 y 3000 vuelos físicos.'], 422);
+    // Programación+historial Infovuelos puede superar 2500 vuelos físicos en SVQ.
+    if ($records === [] || count($records) > 4000) {
+        Response::json(['error' => 'La captura Aena debe contener entre 1 y 4000 vuelos físicos.'], 422);
     }
 
     $observedAt = trim((string)($payload['observed_at'] ?? date('Y-m-d H:i:s')));

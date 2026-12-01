@@ -432,8 +432,7 @@ final class WebOperationsService
 
         $before = $this->aenaStatus();
 
-        // JSON Infovuelos en Plesk: directo (cinta) + historial (dosDias=no).
-        // El historial ya no aporta programación futura larga; sí vuelos finalizados.
+        // JSON Infovuelos en Plesk: directo (cinta) + programación futura (sin dosDias) + historial.
         try {
             $service = new \SevillaMatrix\Sync\AenaInfovuelosSyncService($this->pdo);
             $live = $service->syncLive($by);

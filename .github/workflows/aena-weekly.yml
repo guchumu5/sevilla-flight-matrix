@@ -1,4 +1,4 @@
-name: Aena historial Infovuelos
+name: Aena programación Infovuelos
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Leer Infovuelos JSON (historial ~14 días) y conciliar
+      - name: Leer Infovuelos JSON (programación + historial) y conciliar
         shell: bash
         run: |
           for attempt in 1 2 3 4; do
@@ -42,7 +42,7 @@ jobs:
               exit 0
             fi
             if [ "$attempt" -eq 4 ]; then
-              echo "::error::El historial Aena JSON no pudo conciliarse tras cuatro intentos."
+              echo "::error::La programación Aena JSON no pudo conciliarse tras cuatro intentos."
               exit 1
             fi
             echo "::warning::Infovuelos/receptor ocupado; nuevo intento en 25 segundos."

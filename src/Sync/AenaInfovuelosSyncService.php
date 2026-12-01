@@ -20,84 +20,153 @@ final class AenaInfovuelosSyncService
     {
     }
 
-    /** Cinta/sala en directo (~hoy+2 vía dosDias). */
+    /** Cinta/sala en directo (~hoy+2/3 vía dosDias=si). */
     public function syncLive(string $by = 'cron'): array
     {
         return $this->syncHorizon('near', $by, 'aena-json-php-live');
     }
 
     /**
-     * Historial Infovuelos (dosDias=no): ~12–14 días hacia atrás + cerca.
-     * Aena ya no entrega con este endpoint una programación futura larga.
+     * Programación futura Infovuelos (sin dosDias, ~14 días) + historial (dosDias=no).
+     * Así el tablero no se corta el jueves y se pueden buscar vuelos finalizados.
      */
     public function syncSchedule(string $by = 'cron'): array
     {
-        return $this->syncHorizon('schedule', $by, 'aena-json-php-week');
+        $started = microtime(true);
+        $client = new AenaInfovuelosClient();
+        $now = new DateTimeImmutable('now', new DateTimeZone('Europe/Madrid'));
+        $observedAt = $now->format('Y-m-d H:i:s');
+
+        $scheduleRows = $client->fetchArrivals('SVQ', 'schedule');
+        $historyRows = [];
+        $historyError = null;
+        try {
+            $historyRows = $client->fetchArrivals('SVQ', 'history');
+        } catch (Throwable $error) {
+            $historyError = $error->getMessage();
+        }
+
+        $mergedRows = array_merge($scheduleRows, $historyRows);
+        $flights = $this->groupPhysicalFlights($mergedRows, $now->modify('-2 hours')->format('Y-m-d H:i:s'), $observedAt, true);
+        if ($flights === []) {
+            throw new RuntimeException('Infovuelos JSON no produjo vuelos físicos de programación/historial.');
+        }
+
+        $earliest = $now->modify('-15 days')->format('Y-m-d');
+        $latest = $now->modify('+14 days')->format('Y-m-d');
+        $flights = array_values(array_filter(
+            $flights,
+            static function (array $f) use ($earliest, $latest): bool {
+                $day = substr((string)($f['flight_date'] ?? ''), 0, 10);
+                return $day >= $earliest && $day <= $latest;
+            }
+        ));
+        if ($flights === []) {
+            throw new RuntimeException('Infovuelos JSON no produjo vuelos en la ventana de programación.');
+        }
+
+        $minDay = $latest;
+        $maxDay = $earliest;
+        foreach ($flights as $flight) {
+            $day = substr((string)($flight['flight_date'] ?? ''), 0, 10);
+            if ($day === '') {
+                continue;
+            }
+            if ($day < $minDay) {
+                $minDay = $day;
+            }
+            if ($day > $maxDay) {
+                $maxDay = $day;
+            }
+        }
+        $windowFrom = $minDay . ' 00:00:00';
+        $windowTo = $maxDay . ' 23:59:59';
+
+        return $this->persistCapture(
+            $flights,
+            $observedAt,
+            $windowFrom,
+            $windowTo,
+            $by,
+            'aena-json-php-week',
+            'schedule+history',
+            count($scheduleRows),
+            count($historyRows),
+            $historyError,
+            $started
+        );
     }
 
     /**
-     * @param 'near'|'schedule' $horizon
+     * @param 'near'|'schedule'|'history' $horizon
      * @return array<string,mixed>
      */
     private function syncHorizon(string $horizon, string $by, string $collector): array
     {
         $started = microtime(true);
-        $horizon = $horizon === 'schedule' ? 'schedule' : 'near';
+        $horizon = match ($horizon) {
+            'schedule', 'history' => $horizon,
+            default => 'near',
+        };
         $client = new AenaInfovuelosClient();
         $rows = $client->fetchArrivals('SVQ', $horizon);
         $now = new DateTimeImmutable('now', new DateTimeZone('Europe/Madrid'));
         $observedAt = $now->format('Y-m-d H:i:s');
         $liveWindowFrom = $now->modify('-2 hours')->format('Y-m-d H:i:s');
-        $keepPast = $horizon === 'schedule';
+        $keepPast = $horizon !== 'near';
 
         $flights = $this->groupPhysicalFlights($rows, $liveWindowFrom, $observedAt, $keepPast);
         if ($flights === []) {
-            throw new RuntimeException(
-                $keepPast
-                    ? 'Infovuelos JSON no produjo vuelos físicos en el historial.'
-                    : 'Infovuelos JSON no produjo vuelos físicos en la ventana viva.'
-            );
+            throw new RuntimeException('Infovuelos JSON no produjo vuelos físicos en la ventana viva.');
         }
 
-        if ($horizon === 'near') {
-            $windowFrom = $liveWindowFrom;
-            $windowTo = $now->modify('+2 days')->setTime(23, 59, 59)->format('Y-m-d H:i:s');
-            $nearDays = [
-                $now->format('Y-m-d'),
-                $now->modify('+1 day')->format('Y-m-d'),
-            ];
-            $flights = array_values(array_filter(
-                $flights,
-                static fn(array $f): bool => in_array(substr((string)($f['flight_date'] ?? ''), 0, 10), $nearDays, true)
-            ));
-            if ($flights === []) {
-                throw new RuntimeException('Infovuelos JSON no produjo vuelos físicos en la ventana viva.');
-            }
-        } else {
-            $earliest = $now->modify('-15 days')->format('Y-m-d');
-            $latest = $now->modify('+1 day')->format('Y-m-d');
-            $flights = array_values(array_filter(
-                $flights,
-                static function (array $f) use ($earliest, $latest): bool {
-                    $day = substr((string)($f['flight_date'] ?? ''), 0, 10);
-                    return $day >= $earliest && $day <= $latest;
-                }
-            ));
-            if ($flights === []) {
-                throw new RuntimeException('Infovuelos JSON no produjo vuelos físicos en el historial.');
-            }
-            $minDay = $latest;
-            $maxDay = $earliest;
-            foreach ($flights as $flight) {
-                $day = substr((string)($flight['flight_date'] ?? ''), 0, 10);
-                if ($day === '') continue;
-                if ($day < $minDay) $minDay = $day;
-                if ($day > $maxDay) $maxDay = $day;
-            }
-            $windowFrom = $minDay . ' 00:00:00';
-            $windowTo = $maxDay . ' 23:59:59';
+        $windowFrom = $liveWindowFrom;
+        $windowTo = $now->modify('+2 days')->setTime(23, 59, 59)->format('Y-m-d H:i:s');
+        $nearDays = [
+            $now->format('Y-m-d'),
+            $now->modify('+1 day')->format('Y-m-d'),
+            $now->modify('+2 days')->format('Y-m-d'),
+        ];
+        $flights = array_values(array_filter(
+            $flights,
+            static fn(array $f): bool => in_array(substr((string)($f['flight_date'] ?? ''), 0, 10), $nearDays, true)
+        ));
+        if ($flights === []) {
+            throw new RuntimeException('Infovuelos JSON no produjo vuelos físicos en la ventana viva.');
         }
 
+        return $this->persistCapture(
+            $flights,
+            $observedAt,
+            $windowFrom,
+            $windowTo,
+            $by,
+            $collector,
+            $horizon,
+            count($rows),
+            0,
+            null,
+            $started
+        );
+    }
+
+    /**
+     * @param list<array<string,mixed>> $flights
+     * @return array<string,mixed>
+     */
+    private function persistCapture(
+        array $flights,
+        string $observedAt,
+        string $windowFrom,
+        string $windowTo,
+        string $by,
+        string $collector,
+        string $horizon,
+        int $scheduleRows,
+        int $historyRows,
+        ?string $historyError,
+        float $started
+    ): array {
         $insert = $this->pdo->prepare(
             "INSERT INTO fetch_runs (provider,started_at,ok,records_count) VALUES ('aena',NOW(),0,0)"
         );
@@ -118,7 +187,9 @@ final class AenaInfovuelosSyncService
                     'collector' => $collector,
                     'horizon' => $horizon,
                     'requested_by' => $by,
-                    'raw_rows' => count($rows),
+                    'schedule_rows' => $scheduleRows,
+                    'history_rows' => $historyRows,
+                    'history_error' => $historyError,
                     'window_to' => $windowTo,
                 ],
             ]);
@@ -143,15 +214,19 @@ final class AenaInfovuelosSyncService
                 'transport' => 'infovuelos_json',
                 'horizon' => $horizon,
                 'fetch_run_id' => $fetchRunId,
-                'raw_rows' => count($rows),
+                'raw_rows' => $scheduleRows + $historyRows,
+                'schedule_rows' => $scheduleRows,
+                'history_rows' => $historyRows,
+                'history_error' => $historyError,
                 'physical_flights' => count($flights),
+                'window_from' => $windowFrom,
                 'window_to' => $windowTo,
                 'elapsed_ms' => (int)round((microtime(true) - $started) * 1000),
                 'result' => $result,
                 'push' => $push,
                 'message' => sprintf(
                     'Aena Infovuelos (%s): %d vuelos · ventana %s → %s.',
-                    $horizon === 'schedule' ? 'historial ~14 días' : 'directo ~2 días',
+                    $horizon,
                     count($flights),
                     $windowFrom,
                     $windowTo
@@ -178,13 +253,17 @@ final class AenaInfovuelosSyncService
         $minimum = substr($windowFrom, 0, 16);
         $groups = [];
         foreach ($rows as $row) {
-            if (!is_array($row)) continue;
+            if (!is_array($row)) {
+                continue;
+            }
             $day = AenaInfovuelosClient::spanishDateToIso(AenaInfovuelosClient::clean($row['fecha'] ?? null));
             $scheduledClock = AenaInfovuelosClient::clock(AenaInfovuelosClient::clean($row['horaProgramada'] ?? null));
             $estimatedDay = AenaInfovuelosClient::spanishDateToIso(AenaInfovuelosClient::clean($row['fechaEstimada'] ?? null)) ?: $day;
             $estimatedClock = AenaInfovuelosClient::clock(AenaInfovuelosClient::clean($row['horaEstimada'] ?? null)) ?: $scheduledClock;
             $origin = strtoupper((string)(AenaInfovuelosClient::clean($row['iataOtro'] ?? null) ?? ''));
-            if ($day === null || $scheduledClock === null || $origin === '') continue;
+            if ($day === null || $scheduledClock === null || $origin === '') {
+                continue;
+            }
 
             $scheduledArrival = $day . ' ' . $scheduledClock . ':00';
             $effectiveArrival = ($estimatedDay ?: $day) . ' ' . $estimatedClock . ':00';
@@ -198,14 +277,14 @@ final class AenaInfovuelosSyncService
 
             $codes = AenaInfovuelosClient::codesFromRow($row);
             $physical = $this->choosePhysicalCode($codes);
-            if ($physical === null) continue;
+            if ($physical === null) {
+                continue;
+            }
 
             $statusCode = strtoupper((string)(AenaInfovuelosClient::clean($row['estado'] ?? null) ?? ''));
             $status = AenaInfovuelosClient::statusLabel($statusCode);
             $hall = AenaInfovuelosClient::clean($row['salaPrimera'] ?? null);
             $belt = AenaInfovuelosClient::clean($row['cintaPrimera'] ?? null);
-            // Misma operación = día + hora programada + origen. No separar por ETA/cinta/estado
-            // (si no, codeshares o refrescos del JSON generan claves duplicadas en el lote).
             $signature = implode('|', [$day, $scheduledClock, $origin]);
             if (!isset($groups[$signature])) {
                 $groups[$signature] = [
@@ -248,7 +327,9 @@ final class AenaInfovuelosSyncService
         $flights = [];
         foreach ($groups as $group) {
             $physical = $this->choosePhysicalCode($group['codes']);
-            if ($physical === null) continue;
+            if ($physical === null) {
+                continue;
+            }
             $codeshares = array_values(array_filter(
                 $group['codes'],
                 static fn(string $code): bool => $code !== $physical
@@ -288,7 +369,6 @@ final class AenaInfovuelosSyncService
             ];
         }
 
-        // Si el mismo físico aparece a horas distintas el mismo día, desambiguar.
         $keyCounts = [];
         foreach ($flights as $flight) {
             $key = $flight['source_key'];
@@ -304,7 +384,6 @@ final class AenaInfovuelosSyncService
         }
         unset($flight);
 
-        // Red de seguridad: si aún hay colisión, nos quedamos con una fila.
         $unique = [];
         foreach ($flights as $flight) {
             $key = (string)$flight['source_key'];
@@ -338,7 +417,9 @@ final class AenaInfovuelosSyncService
                 $normalized[] = $code;
             }
         }
-        if ($normalized === []) return null;
+        if ($normalized === []) {
+            return null;
+        }
         $hasIbe = false;
         foreach ($normalized as $code) {
             if (str_starts_with($code, 'IBE')) {
@@ -349,13 +430,16 @@ final class AenaInfovuelosSyncService
         if ($hasIbe) {
             foreach (self::AUTHORITATIVE_OPERATORS as $prefix) {
                 foreach ($normalized as $code) {
-                    if (str_starts_with($code, $prefix)) return $code;
+                    if (str_starts_with($code, $prefix)) {
+                        return $code;
+                    }
                 }
             }
         }
-        // Preferir ICAO de 3 letras (VLG3190) frente a IATA (VY3190) cuando ambos existan.
         foreach ($normalized as $code) {
-            if (preg_match('/^[A-Z]{3}\d/', $code) === 1) return $code;
+            if (preg_match('/^[A-Z]{3}\d/', $code) === 1) {
+                return $code;
+            }
         }
         return $normalized[0];
     }
@@ -363,15 +447,21 @@ final class AenaInfovuelosSyncService
     private function statusIndicatesArrival(?string $status, string $code): bool
     {
         $code = strtoupper($code);
-        if (in_array($code, ['LND', 'ATE', 'OPE', 'OPF', 'IBK', 'BOR'], true)) return true;
+        if (in_array($code, ['LND', 'ATE', 'OPE', 'OPF', 'IBK', 'BOR'], true)) {
+            return true;
+        }
         return preg_match('/finaliz|aterriz|llegad|entrega|recogida/i', (string)$status) === 1;
     }
 
     private function baggageStateFromStatus(?string $status, string $code): string
     {
         $code = strtoupper($code);
-        if (in_array($code, ['OPE', 'OPF', 'IBK'], true)) return 'entrega';
-        if ($code === 'BOR' || preg_match('/finaliz/i', (string)$status) === 1) return 'finalizado';
+        if (in_array($code, ['OPE', 'OPF', 'IBK'], true)) {
+            return 'entrega';
+        }
+        if ($code === 'BOR' || preg_match('/finaliz/i', (string)$status) === 1) {
+            return 'finalizado';
+        }
         if (preg_match('/(?:entrega|recogida)(?:\s+de)?\s+(?:equip|malet)/i', (string)$status) === 1) {
             return 'entrega';
         }
